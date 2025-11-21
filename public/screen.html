@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Screen Viewer - Code Only (ChatGPT filtering)</title>
+
+  <!-- Prism CSS for syntax highlighting -->
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/themes/prism.min.css" rel="stylesheet" />
+
+  <style>
+    :root { --bg:#000; --accent:#29b6f6; --panel:#0b0b0b; --muted:rgba(255,255,255,0.08); }
+    html,body { height:100%; margin:0; background:var(--bg); color:#fff; font-family:system-ui,Roboto,Arial,Segoe UI; -webkit-font-smoothing:antialiased; }
+    .container { position:relative; height:100vh; overflow:hidden }
+    #img { width:100%; height:100vh; object-fit:contain; display:block; background:#111 }
+    #status { position:fixed; left:12px; top:12px; background:rgba(255,255,255,0.03); padding:8px 12px; border-radius:8px; z-index:60; font-size:13px; min-width:160px }
+    .progressWrap { position:fixed; top:18px; left:50%; transform:translateX(-50%); width:min(760px,92%); display:none; align-items:center; gap:10px; z-index:80 }
+    .progressBar { flex:1; height:10px; background:var(--muted); border-radius:999px; overflow:hidden }
+    .progressFill { height:100%; width:0; background:linear-gradient(90deg,var(--accent),#00e5ff); transition:width 80ms linear }
+    .progressText { min-width:54px; text-align:right; font-weight:700; font-size:13px }
+
+    .readingPanel { position:fixed; inset:0; background:rgba(2,2,2,0.98); display:none; align-items:center; justify-content:center; padding:20px; z-index:70 }
+    .codeContainer {
+      width:min(1200px,96%); max-height:86vh; display:flex; flex-direction:column; gap:10px;
+      background:var(--panel); border-radius:10px; padding:12px; border:1px solid rgba(255,255,255,0.03);
+      box-shadow:0 8px 30px rgba(0,0,0,0.7);
+    }
+
+    .toolbar { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+    .toolbar .left { display:flex; gap:8px; align-items:center; }
+    .btn { background:#111; border:1px solid rgba(255,255,255,0.04); color:#fff; padding:8px 12px; border-radius:8px; cursor:pointer; font-size:13px; }
+    .btn.secondary { background:transparent; border:1px dashed rgba(255,255,255,0.04); }
+    .small { padding:6px 8px; font-size:12px; }
+
+    pre.codeBox {
+      margin:0; padding:14px; border-radius:8px; overflow:auto; background:transparent; font-family:ui-monospace,Monaco,Menlo,'Roboto Mono',monospace;
+      font-size:14px; line-height:1.45; color:#e6e6e6; max-height:72vh;
+      -webkit-overflow-scrolling:touch;
+
+      /* robust wrapping & breaking to avoid layout break */
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+
+    .closeBtn { position:fixed; right:20px; top:18px; background:#222; border:1px solid rgba(255,255,255,0.06); color:#fff; padding:8px 12px; border-radius:8px; cursor:pointer; z-index:80 }
+    .btnRow { position:fixed; bottom:0; left:0; width:100%; height:120px; display:flex; z-index:60; gap:0 }
+    .bigBtn { flex:1; display:flex; align-items:center; justify-content:center; font-size:28px; font-weight:700; border:none; cursor:pointer; color:#fff }
+    .theory { background:#1565c0 }
+    .coding { background:#c62828 }
+
+    .muted { color:rgba(255,255,255,0.6); font-size:13px }
+
+    @media(max-width:480px) {
+      .bigBtn { font-size:22px } .codeContainer { width:calc(100% - 24px) } .codeBox { font-size:13px }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div id="status">idle</div>
+
+    <div id="progressWrap" class="progressWrap" aria-hidden="true" style="display:none">
+      <div class="progressBar"><div id="progressFill" class="progressFill"></div></div>
+      <div id="progressText" class="progressText">0%</div>
+    </div>
+
+    <img id="img" src="/screen.jpg?ts=0" alt="screen preview" />
+
+    <div id="readingPanel" class="readingPanel" aria-hidden="true">
+      <div class="codeContainer" role="dialog" aria-label="Code result">
+        <div class="toolbar">
+          <div class="left">
+            <button id="copyBtn" class="btn small">Copy</button>
+            <button id="downloadBtn" class="btn small">Download</button>
+            <button id="rawToggle" class="btn small secondary">Show raw model</button>
+            <span id="langBadge" class="muted" style="margin-left:8px">lang: auto</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span id="resultInfo" class="muted">—</span>
+            <button id="closeBtn" class="btn">CLOSE</button>
+          </div>
+        </div>
+
+        <pre id="codeBox" class="codeBox"><code id="codeContent" class="language-javascript"></code></pre>
+
+        <pre id="rawBox" class="codeBox" style="display:none; background:#080808; font-size:13px;"><code id="rawContent"></code></pre>
+      </div>
+    </div>
+
+    <div class="btnRow">
+      <button id="theoryBtn" class="bigBtn theory" onclick="alert('Theory')">THEORY</button>
+      <button id="codingBtn" class="bigBtn coding" onclick="onCodingClick()">CODING</button>
+    </div>
+  </div>
+
+  <!-- Axios -->
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+
+  <!-- Prism JS -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/prism.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-javascript.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-java.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.29.0/components/prism-python.min.js"></script>
+
+  <script>
+    const img = document.getElementById("img");
+    const status = document.getElementById("status");
+    const progressWrap = document.getElementById("progressWrap");
+    const progressFill = document.getElementById("progressFill");
+    const progressText = document.getElementById("progressText");
+    const readingPanel = document.getElementById("readingPanel");
+    const codeBox = document.getElementById("codeBox");
+    const codeContent = document.getElementById("codeContent");
+    const rawBox = document.getElementById("rawBox");
+    const rawContent = document.getElementById("rawContent");
+    const closeBtn = document.getElementById("closeBtn");
+    const codingBtn = document.getElementById("codingBtn");
+    const theoryBtn = document.getElementById("theoryBtn");
+    const copyBtn = document.getElementById("copyBtn");
+    const downloadBtn = document.getElementById("downloadBtn");
+    const rawToggle = document.getElementById("rawToggle");
+    const langBadge = document.getElementById("langBadge");
+    const resultInfo = document.getElementById("resultInfo");
+
+    let currentTs = null;
+    let lastAnswer = "";
+    let lastRaw = "";
+
+    function setButtonsDisabled(d) {
+      [codingBtn, theoryBtn, copyBtn, downloadBtn, rawToggle].forEach(b => {
+        if (!b) return;
+        if (d) b.setAttribute("disabled",""); else b.removeAttribute("disabled");
+      });
+    }
+
+    function loadImage() {
+      currentTs = String(Date.now());
+      img.src = "/screen.jpg?ts=" + currentTs;
+      status.textContent = "loading image...";
+      hideReading();
+    }
+
+    img.addEventListener("load", () => status.textContent = "image loaded");
+    img.addEventListener("error", () => status.textContent = "image error");
+
+    function showProgress() {
+      progressWrap.style.display = "flex";
+      progressWrap.setAttribute("aria-hidden","false");
+    }
+    function hideProgress() {
+      progressWrap.style.display = "none";
+      progressWrap.setAttribute("aria-hidden","true");
+      progressFill.style.width = "0%";
+      progressText.textContent = "0%";
+    }
+    function updateProgress(p) {
+      progressFill.style.width = p + "%";
+      progressText.textContent = p + "%";
+    }
+
+    function showReadingWithCode(code, rawModelStr, lang, rawModelFullSaved) {
+      lastAnswer = code || "";
+      lastRaw = rawModelStr || "";
+      codeContent.textContent = code || "";
+      rawContent.textContent = rawModelStr || "";
+      img.style.display = "none";
+      readingPanel.style.display = "flex";
+      readingPanel.setAttribute("aria-hidden","false");
+      status.textContent = "answer shown";
+      resultInfo.textContent = (code ? "Parsed code" : "No code");
+      langBadge.textContent = "lang: " + (lang || "auto");
+
+      const langClass = (lang === 'java' || lang === 'python' || lang === 'javascript') ? 'language-' + lang : 'language-javascript';
+      codeContent.className = langClass;
+
+      codeBox.style.whiteSpace = "pre-wrap";
+      codeBox.style.wordBreak = "break-word";
+      codeBox.style.overflow = "auto";
+
+      setTimeout(() => {
+        try {
+          const grammar = Prism.languages[lang] || Prism.languages.javascript || Prism.languages.auto;
+          const raw = codeContent.textContent || "";
+          const html = Prism.highlight(raw, grammar, (langClass.replace(/^language-/, '')));
+          codeContent.innerHTML = html;
+        } catch (e) {
+          console.warn("Prism highlighting failed — falling back to plain text.", e);
+          codeContent.textContent = code || "";
+        }
+      }, 20);
+
+      rawBox.style.display = "none";
+      rawToggle.textContent = "Show raw model";
+
+      const rawInfoEl = document.getElementById("resultInfo");
+      if (rawModelFullSaved) {
+        let dl = document.getElementById("downloadRawLink");
+        if (!dl) {
+          dl = document.createElement("a");
+          dl.id = "downloadRawLink";
+          dl.textContent = "Download full rawModel (server-saved)";
+          dl.style.marginLeft = "8px";
+          dl.style.color = "#9ee";
+          dl.style.fontSize = "12px";
+          dl.href = "/debug-raw-model.json";
+          dl.target = "_blank";
+          rawInfoEl.appendChild(dl);
+        }
+      } else {
+        const exist = document.getElementById("downloadRawLink");
+        if (exist) exist.remove();
+      }
+    }
+
+    function hideReading() {
+      readingPanel.style.display = "none";
+      readingPanel.setAttribute("aria-hidden","true");
+      img.style.display = "block";
+      status.textContent = "idle";
+      codeContent.textContent = "";
+      rawContent.textContent = "";
+      lastAnswer = "";
+      lastRaw = "";
+      resultInfo.textContent = "—";
+      langBadge.textContent = "lang: auto";
+    }
+
+    closeBtn.addEventListener("click", () => {
+      hideReading();
+      loadImage();
+    });
+
+    rawToggle.addEventListener("click", () => {
+      if (!lastRaw) return;
+      if (rawBox.style.display === "none") {
+        rawBox.style.display = "block";
+        rawToggle.textContent = "Hide raw model";
+      } else {
+        rawBox.style.display = "none";
+        rawToggle.textContent = "Show raw model";
+      }
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(lastAnswer || "");
+        copyBtn.textContent = "Copied ✓";
+        setTimeout(()=> copyBtn.textContent = "Copy",1200);
+      } catch (e) {
+        copyBtn.textContent = "Copy failed";
+        setTimeout(()=> copyBtn.textContent = "Copy",1200);
+      }
+    });
+
+    downloadBtn.addEventListener("click", () => {
+      const code = lastAnswer || "";
+      const lang = detectLanguage(code);
+      const ext = (lang === 'java') ? 'java' : (lang === 'python') ? 'py' : 'js';
+      const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'solution.' + ext;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    });
+
+    function detectLanguage(code) {
+      if (!code) return 'javascript';
+      const c = code.slice(0, 1000).toLowerCase();
+      if (/\bpublic class\b|\bimport java\b|\bvoid main\b/.test(c)) return 'java';
+      if (/\bdef\b|\bimport\s+\w+|\bif __name__ == ['"]__main__/.test(c)) return 'python';
+      if (/\bconsole\.log\b|\bfunction\b|\bconst\b|\blet\b|\b=>\b/.test(c)) return 'javascript';
+      return 'javascript';
+    }
+
+    async function onCodingClick() {
+      try {
+        if (!currentTs) loadImage();
+
+        setButtonsDisabled(true);
+        showProgress();
+        status.textContent = "preparing upload...";
+        updateProgress(5);
+
+        const respImg = await fetch("/screen.jpg?ts=" + currentTs, { cache: "no-store" });
+        if (!respImg.ok) throw new Error("Failed to fetch image");
+
+        const blob = await respImg.blob();
+        const fd = new FormData();
+        fd.append("file", blob, "screen.jpg");
+        fd.append("ts", currentTs);
+
+        const config = {
+          headers: { "Content-Type": "multipart/form-data" },
+          onUploadProgress: (evt) => {
+            if (evt.lengthComputable) {
+              const p = Math.round((evt.loaded / evt.total) * 100);
+              updateProgress(Math.max(5, Math.min(90, p)));
+              status.textContent = "Upload: " + p + "%";
+            } else {
+              status.textContent = "Uploading...";
+            }
+          },
+          timeout: 180000
+        };
+
+        const r = await axios.post("/upload-and-analyze", fd, config);
+
+        updateProgress(100);
+        setTimeout(() => hideProgress(), 600);
+
+        if (!r.data) throw new Error("No response from server");
+
+        console.log("server response:", r.data);
+
+        let answer = r.data.answer;
+        let rawModel = r.data.rawModel;
+
+        if (typeof answer !== "string") {
+          try { answer = JSON.stringify(answer, null, 2); }
+          catch { answer = String(answer); }
+        }
+        if (typeof rawModel !== "string") {
+          try { rawModel = JSON.stringify(rawModel, null, 2); }
+          catch { rawModel = String(rawModel); }
+        }
+
+        answer = answer.replace(/^\s*```(?:\w+)?\s*/i, "").replace(/\s*```$/, "");
+        answer = answer.replace(/^\s*answer:?\s*/i, "");
+        answer = answer.replace(/\r\n/g, "\n").trim();
+
+        if (!answer || /coding question not found/i.test(answer) || answer.toLowerCase().includes("coding question not found")) {
+          showReadingWithCode("// Coding question not found", rawModel, 'text');
+          status.textContent = "question not found";
+          resultInfo.textContent = "No code detected";
+          setButtonsDisabled(false);
+          return;
+        }
+
+        const lang = detectLanguage(answer);
+
+        showReadingWithCode(answer, rawModel, lang, !!r.data.rawModelFullSaved);
+
+        status.textContent = "done";
+        setButtonsDisabled(false);
+
+      } catch (err) {
+        console.error("onCodingClick error:", err);
+        const detail = err.response?.data?.detail || err.response?.data || err.message || String(err);
+        showReadingWithCode("// Error: " + detail, String(err), 'text', false);
+        status.textContent = "error";
+        setButtonsDisabled(false);
+        hideProgress();
+      }
+    }
+
+    // initial load
+    loadImage();
+  </script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+```java
+import java.util.stream.IntStream; // Importing IntStream for stream operations
+
+public class PrimeNumbers { // Class definition
+    public static void main(String[] args) { // Main method to run the program
+        int number = 20; // Defining the upper limit to find prime numbers
+
+        // Using IntStream to generate a range of numbers from 2 to 'number'
+        IntStream.rangeClosed(2, number) // Create a stream of numbers from 2 to 'number'
+            .filter(PrimeNumbers::isPrime) // Filter the stream to keep only prime numbers
+            .forEach(System.out::println); // Print each prime number found
+    }
+
+    // Method to check if a number is prime
+    private static boolean isPrime(int num) { // Takes an integer 'num'
+        return IntStream.rangeClosed(2, (int) Math.sqrt(num)) // Stream from 2 to the square root of 'num'
+            .noneMatch(i -> num % i == 0); // Check if 'num' is divisible by any number in the stream
+    }
+}
+```
